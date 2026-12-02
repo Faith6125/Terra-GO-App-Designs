@@ -3094,8 +3094,198 @@ const SupportScreen: React.FC<{ onBack: () => void; }> = ({ onBack }) => {
     );
 };
 
+/**
+ * Mock: students who already wear a band. Assigning a new band to one of them
+ * replaces it, so the confirm step warns that the old band stops working.
+ */
+const MOCK_CURRENT_BANDS: Record<string, string> = {
+    '2': 'TG-BAND-2231',
+    '7': 'TG-BAND-4410',
+};
+
+/**
+ * Assign an unassigned band/tag to a student, straight from Identify Band/Tag.
+ * Steps: pick the student (search by name or admission no.) -> confirm -> done.
+ * The search is offline-first (the synced roster); only the assign needs the network.
+ * Prototype trigger: a serial containing "ERR" fails the assign once, so the
+ * retry state can be reviewed.
+ */
+const AssignBandFlow: React.FC<{
+    serial: string;
+    onCancel: () => void;
+    onAssigned: (student: Student) => void;
+    showToast: (msg: string, type?: ToastType) => void;
+}> = ({ serial, onCancel, onAssigned, showToast }) => {
+    const [query, setQuery] = useState('');
+    const [selected, setSelected] = useState<Student | null>(null);
+    const [isAssigning, setIsAssigning] = useState(false);
+    const [assignError, setAssignError] = useState<string | null>(null);
+    const [hasFailedOnce, setHasFailedOnce] = useState(false);
+
+    // Offline-first: searches the roster already synced to the device, so results are instant
+    // and work with no signal. Only the assign itself needs the network.
+    const results = useMemo(() => {
+        const q = query.trim().toLowerCase();
+        if (!q) return MOCK_STUDENTS;
+        return MOCK_STUDENTS.filter(s =>
+            s.name.toLowerCase().split(' ').some(part => part.startsWith(q)) ||
+            s.name.toLowerCase().startsWith(q) ||
+            s.admissionNumber.toLowerCase().startsWith(q)
+        );
+    }, [query]);
+
+    const handleAssign = () => {
+        if (!selected) return;
+        setIsAssigning(true);
+        setAssignError(null);
+        setTimeout(() => {
+            setIsAssigning(false);
+            if (serial.includes('ERR') && !hasFailedOnce) {
+                setHasFailedOnce(true);
+                setAssignError("Couldn't assign the band. Check your connection and try again.");
+                return;
+            }
+            showToast(`Band ${serial} assigned to ${selected.name}.`, 'success');
+            onAssigned(selected);
+        }, 1500);
+    };
+
+    const currentBand = selected ? MOCK_CURRENT_BANDS[selected.id] : undefined;
+
+    return (
+        <div className="flex-grow flex flex-col min-h-0 animate-in fade-in slide-in-from-right-4 duration-300">
+            <div className="flex items-center justify-between mb-4">
+                <div>
+                    <p className="text-[10px] font-bold text-gray-400 dark:text-slate-500 uppercase tracking-widest">Assign Band/Tag</p>
+                    <p className="font-mono font-bold text-[#303690] dark:text-white text-sm mt-0.5">{serial}</p>
+                </div>
+                <button
+                    onClick={onCancel}
+                    className="text-xs font-bold text-gray-500 dark:text-slate-400 hover:text-gray-700 dark:hover:text-slate-200 py-2 px-3"
+                >
+                    Cancel
+                </button>
+            </div>
+
+            <h2 className="text-xl font-black text-[#303690] dark:text-white mb-1">Who does this band belong to?</h2>
+            <p className="text-xs text-gray-500 dark:text-slate-400 mb-4">Search by name or admission number.</p>
+
+            <div className="relative mb-4">
+                <Icon name="search" className="w-5 h-5 text-gray-400 dark:text-slate-500 absolute left-4 top-1/2 -translate-y-1/2"/>
+                <input
+                    type="text"
+                    aria-label="Search student by name or admission number"
+                    placeholder="Name or admission no."
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    className="w-full bg-white dark:bg-slate-900 border border-gray-100 dark:border-slate-800 rounded-2xl pl-12 pr-10 py-4 text-sm font-bold text-[#303690] dark:text-white focus:outline-none focus:ring-2 focus:ring-pink-100 dark:focus:ring-pink-900/30"
+                />
+                {query && (
+                    <button
+                        onClick={() => setQuery('')}
+                        aria-label="Clear search"
+                        className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-gray-400 hover:text-gray-600 dark:text-slate-500"
+                    >
+                        <Icon name="x" className="w-4 h-4"/>
+                    </button>
+                )}
+            </div>
+
+            <div className="flex-grow overflow-y-auto min-h-0 -mx-1 px-1 pb-6">
+                {results.length === 0 ? (
+                    <div className="text-center py-12">
+                        <div className="w-16 h-16 mx-auto mb-4 bg-gray-100 dark:bg-slate-900 rounded-full flex items-center justify-center">
+                            <Icon name="users" className="w-7 h-7 text-gray-400 dark:text-slate-500"/>
+                        </div>
+                        <p className="font-bold text-gray-700 dark:text-slate-200">No student matches &ldquo;{query.trim()}&rdquo;</p>
+                        <p className="text-xs text-gray-500 dark:text-slate-400 mt-1 px-8">Check the spelling, or try the admission number.</p>
+                    </div>
+                ) : (
+                    <ul className="space-y-3">
+                        {results.map(student => {
+                            const band = MOCK_CURRENT_BANDS[student.id];
+                            return (
+                                <li key={student.id}>
+                                    <button
+                                        onClick={() => { setSelected(student); setAssignError(null); }}
+                                        className="w-full flex items-center gap-4 bg-white dark:bg-slate-900 rounded-2xl p-3 border border-gray-100 dark:border-slate-800 text-left hover:border-pink-200 dark:hover:border-pink-900/40 active:scale-[0.99] transition-all"
+                                    >
+                                        <img src={student.imgUrl} alt="" className="w-12 h-12 rounded-full object-cover flex-shrink-0" referrerPolicy="no-referrer"/>
+                                        <div className="flex-grow min-w-0">
+                                            <p className="font-bold text-gray-800 dark:text-slate-100 truncate">{student.name}</p>
+                                            <p className="text-[11px] text-gray-500 dark:text-slate-400 font-medium">{student.grade} &bull; {student.admissionNumber}</p>
+                                            {band && (
+                                                <span className="inline-block mt-1 text-[10px] font-bold text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/30 px-2 py-0.5 rounded-full">
+                                                    Has band {band}
+                                                </span>
+                                            )}
+                                        </div>
+                                        <Icon name="chevronRight" className="w-5 h-5 text-gray-300 dark:text-slate-600 flex-shrink-0"/>
+                                    </button>
+                                </li>
+                            );
+                        })}
+                    </ul>
+                )}
+            </div>
+
+            <Modal isOpen={!!selected} onClose={() => { if (!isAssigning) setSelected(null); }} title="Assign this band?">
+                {selected && (
+                    <div className="space-y-4">
+                        <div className="flex items-center gap-3 bg-gray-50 dark:bg-slate-800/60 rounded-2xl p-3">
+                            <div className="bg-white dark:bg-slate-900 rounded-xl px-3 py-2 border border-gray-100 dark:border-slate-700">
+                                <p className="text-[9px] font-bold text-gray-400 dark:text-slate-500 uppercase tracking-widest">Band</p>
+                                <p className="font-mono font-bold text-[#303690] dark:text-white text-xs">{serial}</p>
+                            </div>
+                            <Icon name="arrowRight" className="w-4 h-4 text-gray-400 flex-shrink-0"/>
+                            <img src={selected.imgUrl} alt="" className="w-10 h-10 rounded-full object-cover flex-shrink-0" referrerPolicy="no-referrer"/>
+                            <div className="min-w-0">
+                                <p className="font-bold text-gray-800 dark:text-slate-100 text-sm truncate">{selected.name}</p>
+                                <p className="text-[11px] text-gray-500 dark:text-slate-400">{selected.grade} &bull; {selected.admissionNumber}</p>
+                            </div>
+                        </div>
+
+                        {currentBand && (
+                            <div className="flex gap-3 bg-yellow-50 dark:bg-yellow-950/20 border border-yellow-100 dark:border-yellow-900/30 rounded-xl p-3">
+                                <Icon name="alertTriangle" className="w-5 h-5 text-yellow-600 dark:text-yellow-400 flex-shrink-0"/>
+                                <p className="text-xs text-yellow-700 dark:text-yellow-300 font-medium leading-relaxed">
+                                    {selected.name.split(' ')[0]} already has band <strong className="font-mono">{currentBand}</strong>. It will stop working once this one is assigned.
+                                </p>
+                            </div>
+                        )}
+
+                        {assignError && (
+                            <div role="alert" className="flex gap-3 bg-red-50 dark:bg-red-950/20 border border-red-100 dark:border-red-900/30 rounded-xl p-3">
+                                <Icon name="xCircle" className="w-5 h-5 text-red-600 dark:text-red-400 flex-shrink-0"/>
+                                <p className="text-xs text-red-700 dark:text-red-300 font-medium leading-relaxed">{assignError}</p>
+                            </div>
+                        )}
+
+                        <button
+                            onClick={handleAssign}
+                            disabled={isAssigning}
+                            className="w-full bg-[#E70D8D] text-white font-bold py-4 rounded-2xl shadow-lg flex items-center justify-center gap-2 h-14 disabled:opacity-60 transition-all text-sm"
+                        >
+                            {isAssigning ? <Spinner className="text-white"/> : <><Icon name="userCheck" className="w-5 h-5"/> {assignError ? 'Try Again' : currentBand ? 'Replace Band' : 'Assign Band'}</>}
+                        </button>
+                        <button
+                            onClick={() => setSelected(null)}
+                            disabled={isAssigning}
+                            className="w-full text-gray-500 dark:text-slate-400 font-bold py-2 text-sm hover:text-gray-700 dark:hover:text-slate-200 transition-colors disabled:opacity-50"
+                        >
+                            Choose a different student
+                        </button>
+                    </div>
+                )}
+            </Modal>
+        </div>
+    );
+};
+
 const BandIdentificationScreen: React.FC<{ onBack: () => void; showToast: (msg: string, type?: ToastType) => void }> = ({ onBack, showToast }) => {
     const [isScanning, setIsScanning] = useState(false);
+    const [assigningTag, setAssigningTag] = useState<string | null>(null);
+    const [justAssigned, setJustAssigned] = useState<{ student: Student; serial: string } | null>(null);
     const [identifiedStudent, setIdentifiedStudent] = useState<Student | null>(null);
     const [unassignedTag, setUnassignedTag] = useState<string | null>(null);
     const [isDeactivating, setIsDeactivating] = useState(false);
@@ -3151,7 +3341,50 @@ const BandIdentificationScreen: React.FC<{ onBack: () => void; showToast: (msg: 
             <Header title="Identify Band/Tag" onBack={onBack}/>
             
             <div className="flex-grow p-6 flex flex-col overflow-y-auto min-h-0">
-                {unassignedTag ? (
+                {assigningTag ? (
+                    <AssignBandFlow
+                        serial={assigningTag}
+                        showToast={showToast}
+                        onCancel={() => setAssigningTag(null)}
+                        onAssigned={(student) => {
+                            setJustAssigned({ student, serial: assigningTag });
+                            setAssigningTag(null);
+                            setUnassignedTag(null);
+                        }}
+                    />
+                ) : justAssigned ? (
+                    <div className="flex-grow flex flex-col items-center justify-center text-center animate-in fade-in slide-in-from-bottom-4 duration-500 pb-16">
+                        <div className="relative inline-block mb-6">
+                            <img src={justAssigned.student.imgUrl} alt={justAssigned.student.name} className="w-32 h-32 rounded-full border-4 border-pink-50 dark:border-pink-900/10 object-cover" referrerPolicy="no-referrer" />
+                            <div className="absolute top-0 right-0 bg-green-500 p-2 rounded-full border-4 border-white dark:border-slate-900">
+                                <Icon name="check" className="w-4 h-4 text-white"/>
+                            </div>
+                        </div>
+                        <span className="bg-green-100 dark:bg-green-950/40 text-green-700 dark:text-green-400 text-xs font-black px-3.5 py-1.5 rounded-full uppercase tracking-widest mb-4 inline-block">
+                            Band Assigned
+                        </span>
+                        <h2 className="text-2xl font-black text-[#303690] dark:text-white">{justAssigned.student.name}</h2>
+                        <p className="text-gray-500 dark:text-slate-400 font-bold uppercase tracking-widest text-[10px] mt-1 mb-4">{justAssigned.student.grade} &bull; {justAssigned.student.admissionNumber}</p>
+                        <p className="text-gray-500 dark:text-slate-400 max-w-sm mb-8 leading-relaxed text-sm px-4">
+                            Band <strong className="text-gray-700 dark:text-slate-300 font-mono font-bold bg-gray-100 dark:bg-slate-800 px-2 py-0.5 rounded text-xs">{justAssigned.serial}</strong> now checks {justAssigned.student.name.split(' ')[0]} in and out.
+                        </p>
+                        <div className="flex flex-col w-full gap-3 max-w-sm">
+                            <button
+                                onClick={() => { setJustAssigned(null); setIsScanning(true); }}
+                                className="w-full bg-[#E70D8D] text-white font-black py-4 rounded-xl shadow-lg shadow-pink-200 dark:shadow-none hover:opacity-95 active:scale-95 transition-all text-sm flex items-center justify-center gap-2"
+                            >
+                                <Icon name="zap" className="w-4 h-4"/>
+                                Scan Next Band / Tag
+                            </button>
+                            <button
+                                onClick={() => setJustAssigned(null)}
+                                className="w-full bg-white dark:bg-slate-900 text-gray-500 dark:text-slate-400 font-bold py-3.5 rounded-xl border border-gray-100 dark:border-slate-800 hover:text-gray-700 dark:hover:text-slate-200 transition-colors text-sm"
+                            >
+                                Finish
+                            </button>
+                        </div>
+                    </div>
+                ) : unassignedTag ? (
                     <div className="flex-grow flex flex-col items-center justify-center text-center animate-in fade-in slide-in-from-bottom-4 duration-500 pb-16">
                         <div className="w-48 h-48 bg-pink-50/50 dark:bg-pink-950/15 rounded-full border-4 border-dashed border-pink-200 dark:border-pink-900/30 flex items-center justify-center mb-6 relative">
                             <div className="w-36 h-36 bg-white dark:bg-slate-900 rounded-full shadow-sm border border-pink-100 dark:border-pink-950/40 flex items-center justify-center">
@@ -3176,20 +3409,28 @@ const BandIdentificationScreen: React.FC<{ onBack: () => void; showToast: (msg: 
                             <div>
                                 <p className="font-bold text-blue-800 dark:text-indigo-300 text-xs uppercase tracking-wider mb-0.5">What should I do?</p>
                                 <p className="text-xs text-blue-750 dark:text-slate-350 leading-relaxed font-medium">
-                                    You can return this band/tag back to the front office setup desk to assign it to a student, or continue checking other tags.
+                                    If you know who it belongs to, assign it now. Otherwise return it to the front office setup desk, or continue checking other tags.
                                 </p>
                             </div>
                         </div>
 
                         <div className="flex flex-col w-full gap-3 max-w-sm">
-                            <button 
+                            <button
+                                onClick={() => setAssigningTag(unassignedTag)}
+                                className="w-full bg-[#E70D8D] text-white font-black py-4 rounded-xl shadow-lg shadow-pink-200 dark:shadow-none hover:opacity-95 active:scale-95 transition-all text-sm flex items-center justify-center gap-2"
+                            >
+                                <Icon name="userCheck" className="w-4 h-4"/>
+                                Assign to a Student
+                            </button>
+
+                            <button
                                 onClick={() => {
                                     setUnassignedTag(null);
                                     setIsManualEntry(false);
                                     setIsScanning(false);
                                     setSerialNumber('');
                                 }}
-                                className="w-full bg-[#E70D8D] text-white font-black py-4 rounded-xl shadow-lg shadow-pink-200 dark:shadow-none hover:opacity-95 active:scale-95 transition-all text-sm flex items-center justify-center gap-2"
+                                className="w-full bg-white dark:bg-slate-900 text-[#E70D8D] dark:text-pink-400 font-bold py-3.5 rounded-xl border border-pink-100 dark:border-pink-900/30 hover:bg-pink-50/50 dark:hover:bg-slate-800/60 active:scale-95 transition-all text-sm flex items-center justify-center gap-2"
                             >
                                 <Icon name="zap" className="w-4 h-4"/>
                                 Scan Next Band / Tag
@@ -3252,7 +3493,7 @@ const BandIdentificationScreen: React.FC<{ onBack: () => void; showToast: (msg: 
                                         
                                         <div className="bg-pink-50/40 dark:bg-pink-955/15 border border-pink-100/50 dark:border-pink-900/30 rounded-xl p-3 text-center">
                                             <p className="text-xs text-pink-700/90 dark:text-pink-300 leading-tight font-medium">
-                                                💡 <strong>Quick Test:</strong> Use a serial matching <strong>404</strong>, <strong>0000</strong>, or <strong>UNASSIGNED</strong> to force the new unassigned card view.
+                                                💡 <strong>Quick Test:</strong> Use a serial matching <strong>404</strong>, <strong>0000</strong>, or <strong>UNASSIGNED</strong> to force the new unassigned card view. Add <strong>ERR</strong> (e.g. ERR404) to preview a failed assign.
                                             </p>
                                         </div>
                                     </div>
